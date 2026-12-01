@@ -1,0 +1,11 @@
+{
+  "_说明": "场地设置（第十二轮）。每个展厅一份：嘉善、玉环等各自改这一个文件，代码不用改。网址参数优先：?route= ?space= ?noise= ?mic= ?reset=",
+  "name": "默认场地",
+  "route": "enterprise",
+  "space": "3d",
+  "noise": "auto",
+  "mic": "auto",
+  "vad": "model",
+  "resetAfterSeconds": 45,
+  "pauseResumeSeconds": 8
+}

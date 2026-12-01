@@ -87,7 +87,7 @@ export class TourFlow {
  }
  async restoreListening(){
   if(!this.resumeAutoMic||this.busy||this.restoringMic)return;const token=this.token;this.restoringMic=true;
-  try{await this.voice.ensureConnected();if(token!==this.token||this.busy)return;await this.voice.capture();if(token!==this.token||this.busy)return;this.voice.send({type:'input_audio_buffer.clear'});this.voice.autoTalking=false;this.voice.sent=0;document.getElementById('autoMic').checked=true;this.resumeAutoMic=false;this.voice.status('等待你说话…');}
+  try{await this.voice.ensureConnected();if(token!==this.token||this.busy)return;await this.voice.capture();if(token!==this.token||this.busy)return;this.voice.send({type:'input_audio_buffer.clear'});this.voice.autoTalking=false;this.voice.sent=0;document.getElementById('autoMic').checked=window.LD_SITE?.mic!=='hold';this.resumeAutoMic=false;this.voice.status('等待你说话…');}
   catch(error){this.voice.status('麦克风恢复失败，请点击连接 AI：'+error.message);}finally{this.restoringMic=false;}
  }
  failure(message){this.token++;this.state='error';this.stopVideo();this.voice.stopAudio();this.voice.presentation?.returnToCenter();this.resumeAutoMic=true;this.voice.status(message+' 可以继续提问。');this.restoreListening();}

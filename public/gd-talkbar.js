@@ -60,7 +60,7 @@ export class TalkBar {
   speaking() { const v = this.v; return !!(v.replySpeechActive || v.sources?.size); }
 
   // 手动设置过（遥控器、地址参数）就不自动切换
-  manual() { try { return this.tour.micManual || /[?&]noise=/.test(location.search) || localStorage.getItem('littled.noisy') != null; } catch { return !!this.tour.micManual; } }
+  manual() { return !!this.tour.micManual || /[?&]noise=/.test(location.search); }   // 第十二轮：场地设置写死了收音方式，也算手动
 
   autoNoise(now) {
     const v = this.v, a = this.auto, box = document.getElementById('autoMic');

@@ -11,10 +11,12 @@ import {ProgrammeGuide, parseNumber} from './gd-guide.js';
 import {Controls} from './gd-controls.js';
 import {Host, deckFacts} from './gd-host.js';
 import {TalkBar} from './gd-talkbar.js';
+import {loadSite} from './gd-site.js';
+import {PauseControl} from './gd-pause.js';
+import {Visitor} from './gd-visitor.js';
 
 const clean = s => String(s || '').normalize('NFKC').replace(/[\s，。！？、,.!?～~]/g, '');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const ROUTE_KEY = 'littled.gdRoute';
 const RESUME_KEY = 'littled.resume';   // 去企业访谈等整页应用前记一笔，回来时接着聊，不用再说“你好，小D”
 const ASK_STOP = /^(请|那)?(你)?(带我|给我|带我们|给我们)?(看看|看一看|介绍|介绍一下|介绍下|参观|参观一下|了解|了解一下|了解下|讲讲|讲一讲|讲下|说说|说下)(一下)?好设计馆?(吧|呢|好吗)?$|^好设计馆?(是什么|是干什么的|介绍一下)(呀|呢)?$/;
 const ASK_GUIDE = /^(节目单|看看节目单|打开节目单|节目表|全部展项|看全部展项|看看全部展项|展项|看看展项|有哪些展项|还有哪些展项|还有什么|还有啥|还能看什么|有哪些节目|有什么节目|还有哪些(节目|项目|内容)|还有什么(可以)?(看|讲)的?|都有什么(节目|项目|内容)?|看看有什么|有什么可以看的?|菜单|目录|频道)(呀|呢|吗)?$/;
@@ -47,8 +49,8 @@ export class GdTour {
     st.deck = this.deck;
     st.onKey = e => this.onKey(e);
     window.gdTour = this;   // 便于现场排查
-    // 嘈杂环境：网址加 ?noise=high，或手机遥控切换；阈值更高，避免一直“听不完”
-    try { voice.noisyRoom = new URLSearchParams(location.search).get('noise') === 'high' || localStorage.getItem('littled.noisy') === '1'; } catch {}
+    // 嘈杂环境：场地设置 site.json 的 noise，或网址 ?noise=high，或手机遥控切换（只对当前这一场有效）
+    try { voice.noisyRoom = new URLSearchParams(location.search).get('noise') === 'high'; } catch {}
     // 主持人接管好设计环节时，不再追加实验室流程的固定引导语（提示由屏幕左侧的提示卡给出）
     if (typeof voice.nextStepGuidance === 'function') {
       const orig = voice.nextStepGuidance.bind(voice);
@@ -59,9 +61,11 @@ export class GdTour {
   }
 
   async load() {
+    this.site = await loadSite();
+    this.voice.vadMode = this.site.vad;
     try { this.script = await (await fetch('./assets/tour/gooddesign-tour.json', {cache: 'no-store'})).json(); }
     catch { this.script = null; }
-    if (this.script && !this.script.routes?.[this.route]) this.route = this.script.defaultRoute || Object.keys(this.script.routes || {})[0];
+    this.applySite({first: true});
     this.mountRoutePicker();
     this.initHall();                       // 展厅不依赖网络，先搭起来
     await this.guide.load();
@@ -69,18 +73,29 @@ export class GdTour {
     this.controls = new Controls(this);
     this.host = new Host(this);
     this.talk = new TalkBar(this);
+    this.pauser = new PauseControl(this);
+    this.visitor = new Visitor(this);
     this.host.setScript(this.script);
     this.warmLines();
     this.maybeResume();
+    if (/[?&]selftest=1/.test(location.search)) setTimeout(() => import('./gd-selftest.js').then(m => m.run(this)), 1500);   // 第十二轮：自检
     return !!this.script;
   }
 
   // 三维展厅：等机器人加载完成后搭建；网址加 ?space=photo 保留照片背景
   // 空间：3D 展厅 / 2D 照片背景。左上角可随时切换，选择记在本机；地址 ?space=photo 或 ?space=3d 优先
-  spacePref() {
-    const q = new URLSearchParams(location.search).get('space');
-    if (q) return q === 'photo' || q === '2d' ? '2d' : '3d';
-    try { return localStorage.getItem('littled.space') || '3d'; } catch { return '3d'; }
+  spacePref() { return this.site?.space === '2d' ? '2d' : '3d'; }   // 第十二轮：只看场地设置和网址，不记上一位来宾的选择
+
+  // 场地设置 → 本场初始状态（开场时和新访客复位时都走这里）
+  applySite({first = false} = {}) {
+    const s = this.site || {}, v = this.voice;
+    const routes = this.script?.routes || {};
+    const route = routes[s.route] ? s.route : (this.script?.defaultRoute || Object.keys(routes)[0] || '');
+    if (first) this.route = route; else if (route && route !== this.route) this.setRoute(route);
+    v.noisyRoom = s.noise === 'high'; v.vad = null;
+    this.micManual = s.noise !== 'auto' || s.mic === 'hold';
+    if (s.mic === 'hold') { const box = document.getElementById('autoMic'); if (box) box.checked = false; }
+    if (!first && this.space !== this.spacePref()) this.setSpace(this.spacePref());
   }
 
   initHall() {
@@ -109,7 +124,6 @@ export class GdTour {
   async setSpace(mode) {
     mode = mode === '2d' ? '2d' : '3d';
     this.space = mode;
-    try { localStorage.setItem('littled.space', mode); } catch {}
     this.renderSpaceSwitch();
     if (mode === '3d') { const h = await this.buildHall(); if (this.space === '3d') h?.enable(); }
     else this.hall?.disable();
@@ -133,15 +147,11 @@ export class GdTour {
 
   get routeConf() { return this.script?.routes?.[this.route] || Object.values(this.script?.routes || {})[0] || {}; }
 
-  initialRoute() {
-    const fromUrl = new URLSearchParams(location.search).get('route');
-    if (fromUrl) { try { localStorage.setItem(ROUTE_KEY, fromUrl); } catch {} return fromUrl; }
-    try { return localStorage.getItem(ROUTE_KEY) || ''; } catch { return ''; }
-  }
+  initialRoute() { return new URLSearchParams(location.search).get('route') || ''; }   // 最终以 applySite 为准
 
   setRoute(route) {
     if (!this.script?.routes?.[route]) return false;
-    this.route = route; try { localStorage.setItem(ROUTE_KEY, route); } catch {}
+    this.route = route;
     const sel = document.querySelector('.gd-route-select'); if (sel) sel.value = route;
     this.guide.channel = this.guide.channelForRoute(route) || this.guide.channel;
     this.warmLines();
@@ -191,13 +201,24 @@ export class GdTour {
       if (e.target.closest('.gd-screen, .gd-ctrl, button, a, input, select, textarea, .right, .scene-choice')) return;
       const hit = this.hall?.pick(e.clientX, e.clientY);
       if (hit?.guideChannel && !this.isTalking()) { this.ripple(e.clientX, e.clientY); this.showGuide({channel: hit.guideChannel === 'route' ? this.guide.channelForRoute(this.route) : hit.guideChannel}); return; }
-      this.interruptAll(e.clientX, e.clientY);
+      this.tapPause(e.clientX, e.clientY);
     }, true);
   }
 
   isTalking() {
     const v = this.voice;
     return !!(v.replySpeechActive || v.responseId || v.pendingTurn || v.tour?.busy || this.running || this.deck.playing);
+  }
+
+  // 第十二轮：点一下画面只暂停（声音原地冻结），再点或几秒后继续；视频播放时点一下仍是跳过。真正打断走 interruptAll。
+  tapPause(x, y) {
+    const v = this.voice;
+    if (v.paused) { this.pauser.resume(); return; }
+    if (v.tour?.state === 'video') { v.tour.finishVideo?.('skipped'); if (x != null) this.ripple(x, y); return; }
+    if (!this.isTalking()) { if (this.deck.paused && this.deck.active) this.deck.resume(); return; }
+    this.pauser.pause();
+    if (x != null) this.ripple(x, y);
+    this.controls?.sync();
   }
 
   interruptAll(x, y) {
@@ -238,7 +259,7 @@ export class GdTour {
     }
     if (k === 'm' || k === 'M') { this.showGuide(); return true; }
     if (k === 'h' || k === 'H' || k === '?') { this.controls?.showHelp(); return true; }
-    if ((k === 'b' || k === 'B' || k === '.' || (k === ' ' && !this.voice.gd?.screen?.isOpen)) && this.isTalking()) { this.interruptAll(); return true; }
+    if ((k === 'b' || k === 'B' || k === '.' || (k === ' ' && !this.voice.gd?.screen?.isOpen)) && (this.isTalking() || this.voice.paused)) { this.tapPause(); return true; }
     return false;
   }
 
@@ -348,7 +369,7 @@ export class GdTour {
           v.syncWakePrompt?.(); v.update?.();
           return;
         }
-        try { await v.capture(); const box = document.getElementById('autoMic'); if (box) box.checked = true; } catch (e) { v.status?.('麦克风暂时未开启：' + e.message); }
+        try { await v.capture(); const box = document.getElementById('autoMic'); if (box) box.checked = this.site?.mic !== 'hold'; } catch (e) { v.status?.('麦克风暂时未开启：' + e.message); }
         v.update?.();
         this.showGuide({say: false, channel: r.channel});
         await this.speak(`欢迎回来！${String(r.title || '刚才').replace(/^小D\s*/, '')}聊得怎么样？还想看什么，或者有什么想问的，直接告诉我就可以。`, ++this.token);
@@ -436,7 +457,7 @@ export class GdTour {
     this.stopAttract({keepScreen: cmd !== 'idle'});
     switch (cmd) {
       case 'stop': this.interruptAll(); break;
-      case 'toggle': if (d.deck && d.active) { d.paused ? d.resume() : d.pause(); } else if (this.isTalking()) this.interruptAll(); break;
+      case 'toggle': if (d.deck && d.active && !v.paused) { d.paused ? d.resume() : d.pause(); } else if (this.isTalking() || v.paused) this.tapPause(); break;
       case 'next': if (d.deck && d.active) d.next(); else if (this.guide.isShowing) this.onKey({key: 'ArrowRight'}); break;
       case 'prev': if (d.deck && d.active) d.prev(); else if (this.guide.isShowing) this.onKey({key: 'ArrowLeft'}); break;
       case 'restart': if (d.deck) d.replay(); break;
@@ -445,7 +466,7 @@ export class GdTour {
       case 'play': { const it = this.guide.byKey(arg); if (it) this.startProgramme(it); break; }
       case 'tour': if (this.setRoute(arg)) { d.stop(); this.run(); } break;
       case 'welcome': d.stop(); v.gd?.screen?.close(); this.hall?.walkHome(); v.respond('你好，小D'); break;
-      case 'idle': d.stop(); this.cancel(); v.interrupt?.({keepChoices: false}); this.hall?.walkHome(); v.returnToWelcome?.(); break;
+      case 'idle': this.visitor ? this.visitor.reset('remote') : (d.stop(), this.cancel(), v.interrupt?.({keepChoices: false}), this.hall?.walkHome(), v.returnToWelcome?.()); break;
       case 'say': if (typeof arg === 'string' && arg.trim()) v.respond(arg.trim()); break;
       case 'help': this.controls?.showHelp(); this.speak(LINES.help, ++this.token); break;
       case 'close': d.stop(); this.guide.visible = false; v.gd?.screen?.close(); break;
@@ -459,7 +480,7 @@ export class GdTour {
         this.micManual = true;   // 讲解员手动设置过，对话条不再自动切换
         if (arg === 'off' && box) { box.checked = false; v2.status?.('自动收音已关闭，可用按住说话或遥控'); }
         if (arg === 'on' && box) { box.checked = true; v2.capture?.(); v2.status?.('自动收音已开启'); }
-        if (arg === 'noisy' || arg === 'normal') { v2.noisyRoom = arg === 'noisy'; v2.vad = null; try { localStorage.setItem('littled.noisy', v2.noisyRoom ? '1' : '0'); } catch {} v2.status?.(v2.noisyRoom ? '已切换为嘈杂环境模式' : '已切换为安静环境模式'); }
+        if (arg === 'noisy' || arg === 'normal') { v2.noisyRoom = arg === 'noisy'; v2.vad = null; v2.status?.(v2.noisyRoom ? '已切换为嘈杂环境模式' : '已切换为安静环境模式'); }
         break;
       }
     }
@@ -471,6 +492,7 @@ export class GdTour {
     if (sceneEntry && this.voice.gdEnabled) this.sceneStarted(sceneEntry);
     if (!this.script || !this.voice.gdEnabled || sceneEntry || this.voice.tour?.state === 'video') { this.stopAttract(); return false; }
     const c = clean(text);
+    this.visitor?.activity();   // 识别出的话、打字提问都算来宾活动
     this.host?.touch();
     if (this.host?.handle(c)) { this.voice.log?.('你', text); this.stopAttract({keepScreen: true}); return true; }
     if (this.running && !this.host?.waiting) this.cancel(); // 讲解中插话：停止当前段落（段落间答疑不打断流程）
@@ -661,9 +683,9 @@ export class GdTour {
     v.log('小D', text);
     v.queueReplySentence(text);
     v.finishReplySpeech();
-    const limit = Date.now() + Math.max(6000, text.length * 320);
+    let limit = Date.now() + Math.max(6000, text.length * 320);
     await wait(400);
-    while (token === this.token && v.replySpeechActive && Date.now() < limit) await wait(200);
+    while (token === this.token && v.replySpeechActive && Date.now() < limit) { await wait(200); if (v.paused) limit += 200; }   // 暂停的时间不算
     return token === this.token;
   }
 

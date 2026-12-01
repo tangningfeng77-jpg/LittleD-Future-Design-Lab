@@ -155,7 +155,7 @@ export class Host {
       const t = this.tour, v = t.voice;
       if (!v || this.waiting?.custom) return;
       if (this.waiting) { this.setAct(2); return; }          // 段落之间的提示由 runRoute 设置
-      if (t.running) { this.setAct(2); if (!(t.deck.deck && t.deck.active)) this.show(`小D 正在讲：${this.segTitle || '好设计馆'}`, [], [{label: '停一下', say: [], run: () => t.interruptAll()}, {label: '跳到下一部分', say: ['跳到下一部分', '跳过'], run: () => this.skip()}]); return; }
+      if (t.running) { this.setAct(2); if (!(t.deck.deck && t.deck.active)) this.show(`小D 正在讲：${this.segTitle || '好设计馆'}`, [], [{label: '停一下', say: [], run: () => t.tapPause()}, {label: '跳到下一部分', say: ['跳到下一部分', '跳过'], run: () => this.skip()}]); return; }
       if (t.isTalking()) return;                             // 说话时不换提示，避免干扰
       const d = t.deck, lab = v.sceneCatalog;
       if (this.closingUntil > Date.now()) return;

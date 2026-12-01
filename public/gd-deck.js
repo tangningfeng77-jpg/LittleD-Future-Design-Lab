@@ -64,12 +64,12 @@ export class DeckPlayer {
     v.visualMode = 'off'; v.guidanceSpokenForTurn = true; v.replyText = text;
     v.log?.('小D', text);
     v.queueReplySentence(text); v.finishReplySpeech();
-    const limit = Date.now() + Math.max(8000, text.length * 330);
+    let limit = Date.now() + Math.max(8000, text.length * 330);
     const started = Date.now();
     if (this.progress) { this.progress.style.transition = 'none'; this.progress.style.width = '0'; }
     await wait(300);
     if (this.progress) { this.progress.style.transition = `width ${Math.max(4, text.length * .24)}s linear`; this.progress.style.width = '100%'; }
-    while (token === this.token && v.replySpeechActive && Date.now() < limit) await wait(150);
+    while (token === this.token && v.replySpeechActive && Date.now() < limit) { await wait(150); if (v.paused) limit += 150; }   // 第十二轮：暂停的时间不算
     if (Date.now() - started < 1200) await wait(1200);
     return token === this.token;
   }

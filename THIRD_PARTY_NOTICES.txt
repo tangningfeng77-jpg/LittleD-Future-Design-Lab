@@ -23,3 +23,6 @@ ws 8.18.3: MIT. See node_modules/ws/LICENSE.
 FBXLoader includes fflate 0.8.2 (MIT, Copyright © 2020 Arjun Barrett); see license in vendor/three/examples/jsm/libs/fflate.module.js.
 
 Robot models, animations and textures retain their original asset license.
+
+onnxruntime-web 1.19.2: MIT, Copyright (c) Microsoft Corporation. Files in public/vendor/ort/ (ort.wasm.min.mjs, ort-wasm-simd-threaded.mjs/.wasm) from the npm package onnxruntime-web@1.19.2.
+Silero VAD v5 model: MIT, Copyright (c) 2020-present Silero Team (github.com/snakers4/silero-vad). File public/vendor/silero/silero_vad_v5.onnx, taken from the npm package @ricky0123/vad-web@0.0.22 (ISC).
